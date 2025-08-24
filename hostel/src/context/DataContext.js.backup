@@ -1,0 +1,265 @@
+"use client"
+
+import { createContext, useContext, useState, useEffect } from "react"
+import { roomAPI } from "../services/api"
+import { bookingAPI } from "../services/bookingAPI"
+
+const DataContext = createContext()
+
+export const DataProvider = ({ children }) => {
+  const [trainees, setTrainees] = useState({ A: [], B: [], C: [] })
+  const [rooms, setRooms] = useState({ A: [], B: [], C: [] })
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState(null)
+
+  // Fetch rooms from API
+  const fetchRooms = async (block = null) => {
+    setLoading(true)
+    setError(null)
+    try {
+      const filters = block ? { block } : {}
+      const response = await roomAPI.getAllRooms(filters)
+      
+      // Group rooms by block
+      const roomsByBlock = { A: [], B: [], C: [] }
+      
+      response.forEach(room => {
+        const roomData = {
+          id: room.id,
+          number: parseInt(room.room_number),
+          status: room.status,
+          type: room.room_type,
+          capacity: room.capacity,
+          block: room.block,
+          beds: room.capacity,
+          is_available: room.is_available
+        }
+        
+        if (roomsByBlock[room.block]) {
+          roomsByBlock[room.block].push(roomData)
+        }
+      })
+      
+      // Sort rooms by number
+      Object.keys(roomsByBlock).forEach(block => {
+        roomsByBlock[block].sort((a, b) => a.number - b.number)
+      })
+      
+      setRooms(roomsByBlock)
+    } catch (err) {
+      setError(err.message)
+      console.error("Error fetching rooms:", err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  // Add new room
+  const addRoom = async (roomData, block) => {
+    try {
+      // Validate required fields
+      if (!roomData.number || roomData.number <= 0) {
+        throw new Error('Room number is required and must be positive');
+      }
+      if (!roomData.type) {
+        throw new Error('Room type is required');
+      }
+      if (!block || !['A', 'B', 'C'].includes(block)) {
+        throw new Error('Valid block (A, B, or C) is required');
+      }
+
+      const newRoom = await roomAPI.createRoom({
+        room_number: roomData.number.toString(),
+        capacity: roomData.capacity || 1,
+        room_type: roomData.type,
+        price_per_month: 0,
+        block: block,
+        status: roomData.status || 'vacant',
+        building: 'Hostel'
+      })
+      
+      await fetchRooms(block)
+      return true
+    } catch (err) {
+      console.error("Error adding room:", err)
+      throw new Error(err.message || 'Failed to add room. Please check if the room number already exists.');
+    }
+  }
+
+  // Update room
+  const updateRoom = async (roomId, room极速赛车开奖直播Data, block) => {
+    try {
+      await roomAPI.updateRoom(roomId, {
+        ...roomData,
+        room_number: roomData.number?.toString() || roomData.room_number
+      })
+      
+      await fetchRooms(block)
+      return true
+    } catch (err) {
+      console.error("Error updating room:", err);
+      throw err
+    }
+  }
+
+  // Delete room
+  const deleteRoom = async (roomId, block) => {
+    try {
+      await roomAPI.deleteRoom(roomId)
+      await fetchRooms(block)
+      return true
+    } catch (err) {
+      console极速赛车开奖直播.error("Error deleting room:", err)
+      throw err
+    }
+  }
+
+  // Get all trainees (placeholder - will be implemented with trainee API)
+  const getAllTrainees = () => {
+    return [...trainees.A, ...trainees.B, ...trainees.C]
+  }
+
+  // Calculate occupancy statistics
+  const getOccupancyStats = () => {
+    const allRooms = [...rooms.A, ...rooms.B, ...rooms.C]
+    const totalRooms = allRooms.length
+    const occupiedRooms = all极速赛车开奖直播Rooms.filter((room) => room.status === "occupied").length
+    const vacantRooms = allRooms.filter((room) => room.status === "vacant").length
+
+    return {
+      total: totalRooms,
+      occupied: occupiedRooms,
+      vacant: vacantRooms,
+      occupancyPercentage: totalRooms > 0 ? Math.round((occupiedRooms / totalRooms) * 100) : 0,
+      vacancyPercentage: totalRooms > 0 ? Math.round((vacantRooms / totalRooms) * 100) : 0,
+    }
+  }
+
+  // Find which block a room belongs to based on room number
+  const findRoomBlock = (roomNumber) => {
+    const num = Number.parseInt(roomNumber)
+    if (num >= 1 && num <= 43) return "A"
+    if (num >= 44 && num <= 86) return "B"
+    if (num >= 87 && num <= 114) return "C"
+    return "A" // default
+  }
+
+  // Get occupants for a room (placeholder - will be implemented with booking API)
+  const getRoomOccupants = (roomNumber, block) => {
+    return []
+  }
+
+  // Room allocation functions
+  const allocateRoom = async (traineeData, roomNumber, block) => {
+    try {
+      // Validate inputs
+      if (!traineeData || !roomNumber || !block) {
+        throw new Error('Missing required parameters for room allocation');
+      }
+
+      // Check if room exists
+      const room = rooms[block]?.find(r => r.number === roomNumber);
+      if (!room) {
+        throw new Error(`Room ${roomNumber} not found in block ${block}`);
+      }
+
+      // Create booking for trainee using admin endpoint
+      const bookingData = {
+        user_id: traineeData.user_id || traineeData.id, // Use actual trainee ID
+        room_id: room.id,
+        start_date: traineeData.start_date || new Date().toISOString().split('T')[0],
+        end_date: traineeData.end_date || new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+        total_amount: traineeData.total_amount || 0,
+        status: 'confirmed'
+      };
+
+      // Use admin booking API for room allocation
+      const newBooking = await bookingAPI.createAdminBooking(bookingData);
+      
+      // Update room status
+      await roomAPI.updateRoom(room.id, { 
+        ...room, 
+        status: 'occupied',
+        is_available: false 
+      });
+
+      // Refresh rooms data
+      await fetchRooms(block);
+
+      return {
+        ...traineeData,
+        booking_id: newBooking.booking?.id || newBooking.id,
+        room_number: roomNumber,
+        block: block,
+        allocated: true
+      };
+    } catch (error) {
+      console.error('Room allocation error:', error);
+      throw error;
+    }
+  };
+
+  const deallocateRoom = async (bookingId, roomId, block) => {
+    try {
+      // Update booking status
+      await bookingAPI.updateBookingStatus(bookingId, 'completed');
+      
+      // Update room status
+      await roomAPI.updateRoom(roomId, { 
+        status: 'vacant',
+        is_available: true 
+      });
+      
+      // Refresh rooms data
+      await fetchRooms(block);
+      
+      return true;
+    } catch (error) {
+      console.error('Room deallocation error:', error);
+      throw error;
+    }
+  };
+
+  const checkoutTrainee = async (bookingId, room极速赛车开奖直播Id, block) => {
+    return deallocateRoom(bookingId, roomId, block);
+  };
+
+  const updateTrainee = async (traineeId, traineeData) => {
+    try {
+      await bookingAPI.updateBooking(traineeId, traineeData);
+      return true;
+    } catch (error) {
+      console.error('Update trainee error:', error);
+      throw error;
+    }
+  };
+
+  const value = {
+    trainees,
+    rooms,
+    loading,
+    error,
+    fetchRooms,
+    addRoom,
+    updateRoom,
+    deleteRoom,
+    getAllTrainees,
+    getOccupancyStats,
+    findRoomBlock,
+    getRoomOccupants,
+    allocateRoom,
+    deallocateRoom,
+    checkoutTrainee,
+    updateTrainee,
+  }
+
+  return <DataContext.Provider value={value}>{children}</DataContext.Provider>
+}
+
+export const useData = () => {
+  const context = useContext(DataContext)
+  if (!context) {
+    throw new Error("useData must be used within a DataProvider")
+  }
+  return context
+}
